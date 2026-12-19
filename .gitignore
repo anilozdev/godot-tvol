@@ -1,0 +1,17 @@
+# Godot / generated files
+.godot/
+*.translation
+export.cfg
+export_presets.cfg
+
+# Test output
+tests/results/
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+
+# Godot import sidecars for raw GLSL
+*.glsl.import
+
