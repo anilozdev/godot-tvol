@@ -8,10 +8,21 @@ export_presets.cfg
 tests/results/
 *.log
 
+# Automated 1080p capture output (copies for the README live in docs/)
+captures/
+captures_*/
+
+# Rust helper build output (target dir stays outside bevy-tvol)
+tools/target/
+
 # OS / editor noise
 .DS_Store
 Thumbs.db
 
 # Godot import sidecars for raw GLSL
 *.glsl.import
+
+# Godot-generated import/UID sidecars (script .uid files are kept)
+*.import
+*.tvol.uid
 

@@ -38,7 +38,7 @@ Covered:
 - Header parsing and CRC rejection (corrupted header and corrupted payload are both rejected).
 - `f16` conversion (normals, subnormals, infinity, NaN).
 - Multi-channel splitting for Tucker and TT.
-- Separable `O(N³ · rank)` decompression against per-voxel reconstruction for every asset, channel and time slice. Worst observed RMSE ≈ `2e-8`, threshold `1e-4`.
+- Separable `O(N³ · rank)` decompression against per-voxel reconstruction for every asset, channel and time slice. Worst observed RMSE ≈ `4e-8`, threshold `1e-4`.
 - Continuous quadrilinear sampling.
 - Version 1 header compatibility.
 - `ResourceFormatLoader` integration for `.tvol`.
@@ -49,50 +49,57 @@ Covered:
 Run without `--headless` so a RenderingDevice exists:
 
 ```bash
-godot --path . --script res://tests/gpu_test.gd -- --golden=<golden-frame-dir>
+godot --path . --script res://tests/gpu_test.gd
 ```
 
-**147 checks, 0 failures.**
+**114 checks, 0 failures.**
 
-For every asset and time slice (`0.0`, `0.37`, `0.8`), the four separable compute passes were dispatched into the `R32Float` `Texture3D`, read back, and compared:
+For every test asset and time slice (`0.0`, `0.37`, `0.8`), the four separable compute passes were dispatched into the `R32Float` `Texture3D`, read back, and compared with the GDScript CPU separable reference. Worst observed GPU-vs-CPU RMSE was `3e-8` (max abs `3.0e-7`), against thresholds `1e-5` / `1e-4`. Multi-channel assets were also dispatched with `channel = 1`. The 64³ × 16 bevy-tvol demo asset is included.
 
-| Comparison | Worst observed RMSE | Worst observed max abs | Threshold |
-| --- | ---: | ---: | ---: |
-| GPU readback vs GDScript CPU separable | `3e-8` | `3.0e-7` | `1e-5` / `1e-4` |
-| GPU readback vs Rust `tvol-core` golden frame | `2e-8` | `2.4e-7` | `1e-5` |
-
-The multi-channel assets were also dispatched with `channel = 1` and matched the CPU channel-1 reference at the same RMSE scale. All eight Tucker/TT × 3D/4D × f32/f16 combinations are covered, plus the original 64³ × 16 bevy-tvol demo asset.
-
-For that 64³ × 16 asset the cache uses **1,095,424 B** versus **16,777,216 B** for the dense 4D f32 volume (15.32× less), while the `.tvol` payload is only 9,504 B (1,783× less than dense).
-
-## Dense vs Streaming Cache screenshots
-
-Captured with:
+## Independent GPU vs Rust golden frames
 
 ```bash
-godot --path . -- --capture
+godot --path . --script res://tests/test_decompress_accuracy.gd
 ```
 
-Committed in `screenshots/`:
+**56 checks, 0 failures.** Full f32 frames from `tvol-core` at `t = 0.00`, `0.37`, `0.80` were compared with the GPU readback for all 8 variants (Tucker3, TT3, Tucker4, TT4 × f32/f16). Every RMSE is below `1e-5`; the 8-row table is in the README.
 
-- `dense_vs_streaming_t000.png`, `_t030`, `_t055`, `_t080` — left: dense `ImageTexture3D` rebuilt on the CPU; right: GPU streaming cache `Texture3DRD`; same raymarch shader and hardware trilinear filtering.
-- `cache_minus_cpu_diff_t000.png`, `_t030`, `_t055`, `_t080` — 8× nearest-neighbor magnification of the per-voxel `|GPU - CPU|` difference on the middle z slice, heat-scaled by `1e7`.
+Golden frames are produced by `tools/tvol_golden`, a small Rust helper with a read-only path dependency on `bevy-tvol/crates/tvol-core`. Its Cargo target directory is outside bevy-tvol, so the reference tree is never modified.
 
-At `t = 0.30` the captured overlay reported:
+## R16F storage-image probe
 
-| Metric | Value |
-| --- | ---: |
-| CPU dense frame (decompress + upload) | 73.405 ms |
-| GPU cache (dispatch + sync) | 0.345 ms |
-| GPU/CPU speedup | 212.8× |
-| GPU vs CPU frame RMSE / max | `1e-8` / `1.8e-7` |
-| Streaming cache VRAM | 1.04 MB |
-| Dense 4D f32 VRAM | 16.00 MB |
-| Cache VRAM reduction | 15.3× |
-| `.tvol` payload | 9.2 KB |
+The accuracy test also creates a `R16F` `Texture3D` with storage usage, compiles a minimal `layout(r16f) image3D` compute shader, writes `0.5`, and reads it back.
 
-The GPU figure is wall-clock around the dispatch plus a 4-byte storage-buffer readback that forces completion, so it includes CPU/GPU synchronization overhead and is an upper bound on the pure compute time. The CPU figure is GDScript, so the speedup is not directly comparable to bevy-tvol's Rust/wgpu numbers; it is the relevant comparison for a Godot user choosing between a CPU-rebuilt dense texture and the GPU cache.
+**Result on the RX 9070 XT / Vulkan: YES**, read back `0.5000`. The streaming cache still uses `R32Float` for full precision and hardware filtering; `R16F` is documented as a possible VRAM/precision trade-off.
 
-## Shader validation
+## Demo + 1080p capture benchmark
 
-The four GLSL entry points are compiled by Godot's own `RenderingDevice` GLSL path (`RDShaderSource` → SPIR-V) at cache creation. Any compile error is surfaced as a Godot error. The same shader was used for the readback tests and the rendered screenshots above.
+The main scene is a 3D Forward+ scene with a `WorldEnvironment` sky, two directional lights, ground and plinths, an orbit camera and a box-volume raymarch shader. `T` toggles the dense 4D baseline and the streaming cache.
+
+```bash
+godot --path . -- --capture-dir=C:\Users\hoces\projects\godot-tvol\captures
+```
+
+Asset: `demo/assets/smoke4d_tucker_f16_64x32.tvol`, 64³ × 32 Tucker4 `f16`, ranks `[8, 8, 8, 6]`, 9,600 payload bytes. Frozen at `t = 0.30`, fixed camera, 1920×1080, vsync disabled.
+
+| Mode | FPS | Frame ms | GPU decompress | Resident VRAM | `.tvol` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dense 4D (`ImageTexture3D`) | 665.8 | 1.502 | — | 32.00 MB | 9.4 KB |
+| Streaming cache (`Texture3DRD`) | 980.4 | 1.020 | 0.129 ms | 1.04 MB | 9.4 KB |
+
+Pixel comparison (`dense.png` vs `streaming_cache.png`):
+
+| Region | PSNR | MAE |
+| --- | ---: | ---: |
+| Full image | 32.623 dB | 0.000959 |
+| Excluding HUD | 94.547 dB | 0.000000 |
+
+Frame timing is wall clock around 120 warmed-up frames. The decompress figure is an upper bound around dispatch plus a 4-byte readback that forces completion (range 0.097–2.005 ms); it is not a GPU timestamp query.
+
+Committed captures: `docs/dense.png`, `docs/streaming_cache.png`, `docs/comparison_side_by_side.png`.
+
+## Shader validation and leak check
+
+The four GLSL compute entry points are compiled by Godot's own `RenderingDevice` GLSL path (`RDShaderSource` → SPIR-V) at cache creation. Any compile error is surfaced as a Godot error. The same shader was used for the readback tests and the rendered captures.
+
+The capture demo was also run with `--verbose` and stderr captured. There were no script or shader errors and no Vulkan RID leak warnings from godot-tvol. The only stderr messages were Vulkan loader notices about the machine's Epic Online Services overlay manifest and a duplicate AMD switchable-graphics layer, both outside the project.

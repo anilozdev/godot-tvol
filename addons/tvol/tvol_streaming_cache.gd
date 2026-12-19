@@ -150,10 +150,10 @@ func get_texture_rd() -> Texture3DRD:
 func decompress_and_wait(time01 := -1.0) -> int:
 	if not _valid:
 		return 0
+	var start := Time.get_ticks_usec()
 	if time01 >= 0.0:
 		_has_decompressed = false
 		set_time01(time01)
-	var start := Time.get_ticks_usec()
 	# Reading back a word forces the pending compute list to complete.
 	_rd.buffer_get_data(_stage_buffers[0], 0, 4)
 	_last_decompress_usec = Time.get_ticks_usec() - start

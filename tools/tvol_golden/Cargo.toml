@@ -1,0 +1,10 @@
+[package]
+name = "tvol-golden"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Read-only path dependency on the reference implementation. Cargo output is
+# redirected outside bevy-tvol with --target-dir.
+tvol-core = { path = "../../../bevy-tvol/crates/tvol-core", default-features = false }
